@@ -1,0 +1,96 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Service {
+  id          Int          @id @default(autoincrement())
+  name        String       @unique
+  leads       Lead[]
+  assignments Assignment[]
+  allocationState AllocationState[]
+  createdAt   DateTime     @default(now())
+
+  @@map("services")
+}
+
+model Provider {
+  id              Int          @id @default(autoincrement())
+  name            String       @unique
+  monthlyQuota    Int          @default(10)
+  leadsReceived   Int          @default(0)
+  assignments     Assignment[]
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  @@map("providers")
+}
+
+model Lead {
+  id          String       @id @default(cuid())
+  name        String
+  phone       String
+  city        String
+  description String?
+  serviceId   Int
+  service     Service      @relation(fields: [serviceId], references: [id])
+  assignments Assignment[]
+  createdAt   DateTime     @default(now())
+
+  // Duplicate prevention at DB level: same phone cannot have two leads for same service
+  @@unique([phone, serviceId])
+  @@index([serviceId])
+  @@index([createdAt])
+  @@map("leads")
+}
+
+model Assignment {
+  id         String   @id @default(cuid())
+  leadId     String
+  lead       Lead     @relation(fields: [leadId], references: [id])
+  providerId Int
+  provider   Provider @relation(fields: [providerId], references: [id])
+  serviceId  Int
+  service    Service  @relation(fields: [serviceId], references: [id])
+  assignedAt DateTime @default(now())
+
+  // A provider cannot receive the same lead twice
+  @@unique([leadId, providerId])
+  @@index([providerId])
+  @@index([leadId])
+  @@index([serviceId])
+  @@index([assignedAt])
+  @@map("assignments")
+}
+
+// Persists round-robin state per service pool so it survives server restart
+model AllocationState {
+  id        Int      @id @default(autoincrement())
+  serviceId Int
+  service   Service  @relation(fields: [serviceId], references: [id])
+  poolKey   String   // e.g. "service_1_optional_pool"
+  lastIndex Int      @default(0) // last provider index used in the pool
+  updatedAt DateTime @updatedAt
+
+  @@unique([serviceId, poolKey])
+  @@map("allocation_states")
+}
+
+// Idempotency table for webhook events
+model WebhookEvent {
+  id          String    @id // The external event ID (idempotency key)
+  eventType   String
+  payload     Json
+  processedAt DateTime  @default(now())
+  status      String    @default("processed") // processed | failed
+
+  @@index([processedAt])
+  @@map("webhook_events")
+}
